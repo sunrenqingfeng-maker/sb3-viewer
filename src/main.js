@@ -853,6 +853,25 @@ async function loadProjectById() {
 
     const projectData = await projectResponse.arrayBuffer();
 
+const header = new Uint8Array(projectData, 0, 4);
+
+const signature = Array.from(header)
+  .map(byte => byte.toString(16).padStart(2, '0'))
+  .join(' ');
+
+console.info('===== Scratch取得データ確認 =====');
+console.info('サイズ:', projectData.byteLength, 'bytes');
+console.info('先頭4バイト:', signature);
+
+if (signature.startsWith('7b 22')) {
+  const text = new TextDecoder().decode(projectData);
+
+  console.error('SB3ではなくJSONが返されています');
+  console.error('取得内容:', text.slice(0, 2000));
+
+  throw new Error('ScratchからSB3ではなくJSONが返されました');
+}
+
 logFileSize(projectData, `Scratch ID: ${id}`);
 
 // データ形式の確認
