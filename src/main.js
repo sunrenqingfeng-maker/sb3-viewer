@@ -20,6 +20,65 @@ let scaffolding = null;
 let loaded = false;
 let loading = false;
 
+
+// ========================================
+// Scratch VM内部処理の計測
+// ========================================
+
+const loadProfile = {
+  vmLoadMs: 0,
+  installTargetsMs: 0,
+  projectLoadedMs: 0,
+};
+
+function installLoadProfiling() {
+  const vm = scaffolding.vm;
+  const runtime = vm.runtime;
+
+  // VM全体の読み込み
+  const originalLoadProject = vm.loadProject;
+
+  vm.loadProject = async function (...args) {
+    const start = performance.now();
+
+    try {
+      return await originalLoadProject.apply(this, args);
+    } finally {
+      loadProfile.vmLoadMs = performance.now() - start;
+    }
+  };
+
+  // スプライト・ブロックの登録
+  const originalInstallTargets = vm.installTargets;
+
+  vm.installTargets = async function (...args) {
+    const start = performance.now();
+
+    try {
+      return await originalInstallTargets.apply(this, args);
+    } finally {
+      loadProfile.installTargetsMs =
+        performance.now() - start;
+    }
+  };
+
+  // プロジェクト読み込み完了処理
+  const originalHandleProjectLoaded =
+    runtime.handleProjectLoaded;
+
+  runtime.handleProjectLoaded = async function (...args) {
+    const start = performance.now();
+
+    try {
+      return await originalHandleProjectLoaded.apply(this, args);
+    } finally {
+      loadProfile.projectLoadedMs =
+        performance.now() - start;
+    }
+  };
+}
+
+
 // 録画
 let mediaRecorder = null;
 let recordingChunks = [];
@@ -431,7 +490,10 @@ async function initialize() {
 
     scaffolding.setup();
 
-    scaffolding.vm.setInterpolation(true);
+// VM内部処理の計測を有効化
+installLoadProfiling();
+
+scaffolding.vm.setInterpolation(true);
 
     scaffolding.storage.addWebStore(
       [
@@ -482,12 +544,81 @@ async function loadProject(buffer, label) {
       scaffolding.stopAll();
     }
 
-    const vmStart = performance.now();
+    
+// 計測値をリセット
+loadProfile.vmLoadMs = 0;
+loadProfile.installTargetsMs = 0;
+loadProfile.projectLoadedMs = 0;
 
-    // Scaffoldingに直接読み込ませる
-    await scaffolding.loadProject(buffer);
+// VM内部のデシリアライズ計測をリセット
+performance.clearMeasures('scratch-vm-deserialize');
+performance.clearMarks('scratch-vm-deserialize-start');
+performance.clearMarks('scratch-vm-deserialize-end');
 
-    const vmTime = performance.now() - vmStart;
+const vmStart = performance.now();
+
+// Scaffoldingに読み込ませる
+await scaffolding.loadProject(buffer);
+
+const scaffoldingTime = performance.now() - vmStart;
+
+// Scratch VM内部のデシリアライズ時間
+const deserializeEntries =
+  performance.getEntriesByName('scratch-vm-deserialize');
+
+const deserializeTime = deserializeEntries.length
+  ? deserializeEntries[deserializeEntries.length - 1].duration
+  : null;
+
+// 検証・解析などの残り時間を概算
+const otherTime = deserializeTime === null
+  ? null
+  : Math.max(
+      0,
+      loadProfile.vmLoadMs -
+        deserializeTime -
+        loadProfile.installTargetsMs -
+        loadProfile.projectLoadedMs
+    );
+
+console.info('===== SB3内部処理計測 =====');
+
+console.info(
+  `VM全体: ${loadProfile.vmLoadMs.toFixed(1)} ms`
+);
+
+console.info(
+  `ZIP・JSON復元など: ${
+    deserializeTime === null
+      ? '計測できません'
+      : deserializeTime.toFixed(1) + ' ms'
+  }`
+);
+
+console.info(
+  `スプライト・ブロック登録: ${
+    loadProfile.installTargetsMs.toFixed(1)
+  } ms`
+);
+
+console.info(
+  `プロジェクト完了処理: ${
+    loadProfile.projectLoadedMs.toFixed(1)
+  } ms`
+);
+
+console.info(
+  `検証・解析など（概算）: ${
+    otherTime === null
+      ? '計測できません'
+      : otherTime.toFixed(1) + ' ms'
+  }`
+);
+
+console.info(
+  `Scaffolding全体: ${scaffoldingTime.toFixed(1)} ms`
+);
+
 
     // 初回描画の機会をブラウザに与える
     await new Promise(resolve => {
