@@ -505,6 +505,7 @@ async function initialize() {
 
    // プレイヤーを初期化
 scaffolding.setup();
+    window.sb3VM = scaffolding.vm;
 
 // TurboWarpコンパイラを有効化
 scaffolding.vm.setRuntimeOptions({
