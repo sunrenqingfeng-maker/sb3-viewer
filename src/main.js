@@ -1,5 +1,8 @@
-
 import './style.css';
+
+// ========================================
+// DOM要素
+// ========================================
 
 const projectElement = document.getElementById('project');
 const fileInput = document.getElementById('file');
@@ -17,226 +20,19 @@ const downloadButton = document.getElementById('download-recording');
 const averageFpsElement = document.getElementById('average-fps');
 const averageDelayElement = document.getElementById('average-delay');
 
+// ========================================
+// 状態管理
+// ========================================
+
 let scaffolding = null;
 let loaded = false;
 let loading = false;
 
-// ========================================
-// SB3内部処理の詳細計測
-// ========================================
-
-function installLoadProfiling() {
-  const JSZip = window.Scaffolding?.JSZip;
-
-  const profile = {
-    zipLoadMs: 0,
-    zipLoadCount: 0,
-
-    projectJsonReadMs: 0,
-    projectJsonReadCount: 0,
-
-    assetReadMs: 0,
-    assetReadCount: 0,
-
-    otherEntryReadMs: 0,
-    otherEntryReadCount: 0,
-
-    jsonParseMs: 0,
-    jsonParseCount: 0,
-  };
-
-  const restorers = [];
-
-  function recordEntryRead(name, elapsed) {
-    if (name === 'project.json') {
-      profile.projectJsonReadMs += elapsed;
-      profile.projectJsonReadCount++;
-    } else if (/\.(svg|png|jpg|jpeg|gif|bmp|wav|mp3|ogg|flac)$/i.test(name)) {
-      profile.assetReadMs += elapsed;
-      profile.assetReadCount++;
-    } else {
-      profile.otherEntryReadMs += elapsed;
-      profile.otherEntryReadCount++;
-    }
-  }
-
-  // JSZipが利用できるか確認
-  if (JSZip?.prototype) {
-    const prototype = JSZip.prototype;
-
-    // ZIPファイル全体の読み込み
-    const originalLoadAsync = prototype.loadAsync;
-
-    if (typeof originalLoadAsync === 'function') {
-      prototype.loadAsync = function (...args) {
-        const start = performance.now();
-
-        let result;
-
-        try {
-          result = originalLoadAsync.apply(this, args);
-        } catch (error) {
-          profile.zipLoadMs += performance.now() - start;
-          profile.zipLoadCount++;
-          throw error;
-        }
-
-        if (result && typeof result.then === 'function') {
-          return result.then(
-            (value) => {
-              profile.zipLoadMs += performance.now() - start;
-              profile.zipLoadCount++;
-              return value;
-            },
-            (error) => {
-              profile.zipLoadMs += performance.now() - start;
-              profile.zipLoadCount++;
-              throw error;
-            }
-          );
-        }
-
-        profile.zipLoadMs += performance.now() - start;
-        profile.zipLoadCount++;
-
-        return result;
-      };
-
-      restorers.push(() => {
-        prototype.loadAsync = originalLoadAsync;
-      });
-    }
-
-    // ZIP内のファイル取得
-    const originalFile = prototype.file;
-    const patchedEntries = new WeakSet();
-
-    if (typeof originalFile === 'function') {
-      prototype.file = function (...args) {
-        const entry = originalFile.apply(this, args);
-
-        function patchEntry(item) {
-          if (
-            !item ||
-            typeof item !== 'object' ||
-            typeof item.async !== 'function' ||
-            patchedEntries.has(item)
-          ) {
-            return item;
-          }
-
-          patchedEntries.add(item);
-
-          const originalAsync = item.async;
-
-          try {
-            item.async = function (...asyncArgs) {
-              const start = performance.now();
-
-              let result;
-
-              try {
-                result = originalAsync.apply(this, asyncArgs);
-              } catch (error) {
-                recordEntryRead(
-                  item.name || '',
-                  performance.now() - start
-                );
-                throw error;
-              }
-
-              if (result && typeof result.then === 'function') {
-                return result.then(
-                  (value) => {
-                    recordEntryRead(
-                      item.name || '',
-                      performance.now() - start
-                    );
-                    return value;
-                  },
-                  (error) => {
-                    recordEntryRead(
-                      item.name || '',
-                      performance.now() - start
-                    );
-                    throw error;
-                  }
-                );
-              }
-
-              recordEntryRead(
-                item.name || '',
-                performance.now() - start
-              );
-
-              return result;
-            };
-          } catch (error) {
-            console.warn('ZIP内ファイルの計測を設定できません:', error);
-          }
-
-          return item;
-        }
-
-        if (Array.isArray(entry)) {
-          entry.forEach(patchEntry);
-        } else {
-          patchEntry(entry);
-        }
-
-        return entry;
-      };
-
-      restorers.push(() => {
-        prototype.file = originalFile;
-      });
-    }
-  } else {
-    console.warn('Scaffolding.JSZipを取得できませんでした');
-  }
-
-  // JSON.parseの処理時間
-  const originalJSONParse = JSON.parse;
-
-  JSON.parse = function (...args) {
-    const start = performance.now();
-
-    try {
-      return originalJSONParse.apply(this, args);
-    } finally {
-      profile.jsonParseMs += performance.now() - start;
-      profile.jsonParseCount++;
-    }
-  };
-
-  restorers.push(() => {
-    JSON.parse = originalJSONParse;
-  });
-
-  let restored = false;
-
-  return {
-    profile,
-
-    restore() {
-      if (restored) return;
-
-      restored = true;
-
-      for (let i = restorers.length - 1; i >= 0; i--) {
-        try {
-          restorers[i]();
-        } catch (error) {
-          console.warn('計測処理の復元に失敗:', error);
-        }
-      }
-    },
-  };
-}
-
+// Scaffoldingの初期化完了を待つためのPromise
+let playerReady = null;
 
 // ========================================
-// 録画
+// 録画関連
 // ========================================
 
 let mediaRecorder = null;
@@ -244,15 +40,13 @@ let recordingChunks = [];
 let recordingBlob = null;
 let recordingUrl = null;
 
-// idle / armed / recording
 let recordingState = 'idle';
 
 let recordingStream = null;
 let audioDestination = null;
 
-
 // ========================================
-// SB3読み込みエリア
+// アップロード画面
 // ========================================
 
 const dropZone = document.createElement('div');
@@ -267,12 +61,50 @@ dropZone.innerHTML = `
   </div>
 `;
 
-projectElement.appendChild(dropZone);
+// 描画画面を基準にアップロード画面を重ねる
+projectElement.style.position = 'relative';
+
+Object.assign(dropZone.style, {
+  position: 'absolute',
+  inset: '0',
+  zIndex: '10',
+  display: 'none',
+  alignItems: 'center',
+  justifyContent: 'center',
+  flexDirection: 'column',
+  width: '100%',
+  height: '100%',
+});
 
 function showDropZone(show) {
   dropZone.style.display = show ? 'flex' : 'none';
 }
 
+function showUploadScreen() {
+  // 実行中のプロジェクトを停止
+  if (scaffolding) {
+    scaffolding.stopAll();
+  }
+
+  // 録画待機を解除
+  if (recordingState === 'armed') {
+    cancelRecordingWait();
+  }
+
+  // 録画中なら停止
+  if (recordingState === 'recording') {
+    stopRecording();
+  }
+
+  loaded = false;
+
+  resetMeasurements();
+
+  showDropZone(true);
+  updateControls();
+
+  status.textContent = 'SB3ファイルを選択してください';
+}
 
 // ========================================
 // 操作ボタン
@@ -293,9 +125,8 @@ function setLoading(value) {
   updateControls();
 }
 
-
 // ========================================
-// パフォーマンス測定（軽量化）
+// パフォーマンス測定
 // ========================================
 
 const fpsHistory = [];
@@ -321,6 +152,7 @@ function measureFPS(now) {
   if (!loaded || loading || document.hidden) {
     frameCount = 0;
     lastFpsTime = now;
+
     requestAnimationFrame(measureFPS);
     return;
   }
@@ -332,7 +164,10 @@ function measureFPS(now) {
   if (elapsed >= 1000) {
     const fps = frameCount * 1000 / elapsed;
 
-    fpsHistory.push({ time: now, value: fps });
+    fpsHistory.push({
+      time: now,
+      value: fps,
+    });
 
     while (
       fpsHistory.length &&
@@ -359,9 +194,8 @@ function measureFPS(now) {
 
 requestAnimationFrame(measureFPS);
 
-
 // ========================================
-// 応答遅延測定（軽量化）
+// 応答遅延測定
 // ========================================
 
 function measureResponsiveness() {
@@ -403,7 +237,6 @@ function measureResponsiveness() {
 
 measureResponsiveness();
 
-
 // ========================================
 // タブ切り替え時の測定補正
 // ========================================
@@ -414,9 +247,8 @@ document.addEventListener('visibilitychange', () => {
   }
 });
 
-
 // ========================================
-// 録画状態・ダウンロード
+// 録画ボタン表示
 // ========================================
 
 function updateRecordButton() {
@@ -426,10 +258,12 @@ function updateRecordButton() {
     recordButton.textContent = '◉';
     recordButton.title = '録画待機中（クリックでキャンセル）';
     recordButton.classList.add('armed');
+
   } else if (recordingState === 'recording') {
     recordButton.textContent = '■';
     recordButton.title = '録画停止';
     recordButton.classList.add('recording');
+
   } else {
     recordButton.textContent = '●';
     recordButton.title = '録画待機';
@@ -444,8 +278,13 @@ function clearOldRecording() {
 
   recordingBlob = null;
   recordingChunks = [];
+
   downloadButton.hidden = true;
 }
+
+// ========================================
+// 録画待機
+// ========================================
 
 function armRecording() {
   if (!loaded || recordingState !== 'idle') return;
@@ -455,7 +294,8 @@ function armRecording() {
   recordingState = 'armed';
   updateRecordButton();
 
-  status.textContent = '録画待機中。緑の旗を押すと録画を開始します。';
+  status.textContent =
+    '録画待機中。緑の旗を押すと録画を開始します。';
 }
 
 function cancelRecordingWait() {
@@ -467,33 +307,41 @@ function cancelRecordingWait() {
   status.textContent = '録画待機をキャンセルしました';
 }
 
-
 // ========================================
 // 録画開始
 // ========================================
 
 async function startRecording() {
-  if (!loaded || recordingState !== 'armed' || !scaffolding) return;
+  if (!loaded || recordingState !== 'armed' || !scaffolding) {
+    return;
+  }
 
   const canvas = projectElement.querySelector('canvas');
   const audioEngine = scaffolding.audioEngine;
 
   if (!canvas || !canvas.captureStream) {
     status.textContent = '描画画面の録画に対応していません';
+
     recordingState = 'idle';
     updateRecordButton();
+
     return;
   }
 
-  if (!audioEngine || !audioEngine.audioContext || !audioEngine.inputNode) {
+  if (
+    !audioEngine ||
+    !audioEngine.audioContext ||
+    !audioEngine.inputNode
+  ) {
     status.textContent = 'Scratch音声エンジンを取得できません';
+
     recordingState = 'idle';
     updateRecordButton();
+
     return;
   }
 
   try {
-    // ブラウザの音声再生を有効化
     const audioContext = audioEngine.audioContext;
 
     if (audioContext.state === 'suspended') {
@@ -506,10 +354,10 @@ async function startRecording() {
     // 音声録画用の出力先
     audioDestination = audioContext.createMediaStreamDestination();
 
-    // Scratchのマスター音声を録画先にも分岐
+    // Scratchの音声を録画先にも分岐
     audioEngine.inputNode.connect(audioDestination);
 
-    // 映像と音声を1つのストリームにまとめる
+    // 映像と音声をまとめる
     recordingStream = new MediaStream([
       ...videoStream.getVideoTracks(),
       ...audioDestination.stream.getAudioTracks(),
@@ -544,8 +392,10 @@ async function startRecording() {
 
       recordingUrl = URL.createObjectURL(recordingBlob);
 
-      // 録画用トラックを終了
-      recordingStream?.getTracks().forEach((track) => track.stop());
+      // トラックを終了
+      recordingStream?.getTracks().forEach((track) => {
+        track.stop();
+      });
 
       // 音声の分岐を解除
       try {
@@ -562,7 +412,8 @@ async function startRecording() {
 
       downloadButton.hidden = false;
 
-      status.textContent = '録画完了。動画をダウンロードできます。';
+      status.textContent =
+        '録画完了。動画をダウンロードできます。';
     });
 
     mediaRecorder.start();
@@ -571,10 +422,13 @@ async function startRecording() {
     updateRecordButton();
 
     status.textContent = '録画中（映像・音声）...';
+
   } catch (error) {
     console.error(error);
 
-    recordingStream?.getTracks().forEach((track) => track.stop());
+    recordingStream?.getTracks().forEach((track) => {
+      track.stop();
+    });
 
     if (audioDestination) {
       try {
@@ -592,7 +446,6 @@ async function startRecording() {
   }
 }
 
-
 // ========================================
 // 録画停止
 // ========================================
@@ -605,7 +458,6 @@ function stopRecording() {
   }
 }
 
-
 // ========================================
 // 録画ボタン
 // ========================================
@@ -615,13 +467,14 @@ recordButton.addEventListener('click', () => {
 
   if (recordingState === 'idle') {
     armRecording();
+
   } else if (recordingState === 'armed') {
     cancelRecordingWait();
+
   } else if (recordingState === 'recording') {
     stopRecording();
   }
 });
-
 
 // ========================================
 // 録画ダウンロード
@@ -640,27 +493,34 @@ downloadButton.addEventListener('click', () => {
   link.remove();
 });
 
-
 // ========================================
 // Scaffolding初期化
+// サイト起動時に1回だけ実行
 // ========================================
 
 async function initialize() {
   try {
+    status.textContent = 'プレイヤーを準備しています...';
+
     if (!window.Scaffolding) {
-      throw new Error('TurboWarp Scaffoldingを読み込めませんでした');
+      throw new Error(
+        'TurboWarp Scaffoldingを読み込めませんでした'
+      );
     }
 
+    // Scaffoldingのインスタンスを作成
     scaffolding = new window.Scaffolding.Scaffolding();
 
     scaffolding.width = 480;
     scaffolding.height = 360;
     scaffolding.resizeMode = 'preserve-ratio';
 
+    // プレイヤーを初期化
     scaffolding.setup();
 
     scaffolding.vm.setInterpolation(true);
 
+    // Scratchアセットの保存先
     scaffolding.storage.addWebStore(
       [
         scaffolding.storage.AssetType.ImageVector,
@@ -671,91 +531,81 @@ async function initialize() {
         `https://assets.scratch.mit.edu/internalapi/asset/${asset.assetId}.${asset.dataFormat}/get/`
     );
 
+    // 描画画面を追加
     scaffolding.appendTo(projectElement);
 
+    // アップロード画面を描画画面の上に追加
+    projectElement.appendChild(dropZone);
+
+    // 初期状態はアップロード画面
     showDropZone(true);
+
+    loaded = false;
+
     updateControls();
 
     status.textContent = 'SB3ファイルを選択してください';
+
+    console.info('Scaffoldingの初期化が完了しました');
+
   } catch (error) {
     console.error(error);
-    status.textContent = '初期化エラー: ' + error.message;
+
+    scaffolding = null;
+
+    status.textContent =
+      '初期化エラー: ' + error.message;
+
+    throw error;
   }
 }
-
 
 // ========================================
 // 共通プロジェクト読み込み
 // ========================================
 
 async function loadProject(buffer, label) {
+  // Scaffoldingの初期化完了を待つ
+  await playerReady;
+
+  if (!scaffolding) {
+    throw new Error('プレイヤーが初期化されていません');
+  }
+
   if (recordingState === 'armed') {
     cancelRecordingWait();
   }
 
-  // 読み込み前の状態を保存
+  if (recordingState === 'recording') {
+    stopRecording();
+  }
+
   const hadProject = loaded;
 
   loaded = false;
   updateControls();
 
   showDropZone(true);
+
   resetMeasurements();
 
   const totalStart = performance.now();
 
   try {
-    // 既存プロジェクトがある場合だけ停止
+    // 前のプロジェクトがあれば停止
     if (hadProject) {
       scaffolding.stopAll();
     }
 
-    // 詳細計測を開始
-    const profiler = installLoadProfiling();
-
+    // ScaffoldingにSB3を読み込ませる
     const vmStart = performance.now();
 
-    try {
-      // Scaffoldingに読み込ませる
-      await scaffolding.loadProject(buffer);
-    } finally {
-      // 計測用の変更を元に戻す
-      profiler.restore();
-    }
+    await scaffolding.loadProject(buffer);
 
     const scaffoldingTime = performance.now() - vmStart;
 
-    const p = profiler.profile;
-
-    // 詳細計測結果
-    console.info('===== SB3詳細処理計測 =====');
-
-    console.info(
-      `ZIP読み込み: ${p.zipLoadMs.toFixed(1)} ms (${p.zipLoadCount}回)`
-    );
-
-    console.info(
-      `project.json展開: ${p.projectJsonReadMs.toFixed(1)} ms (${p.projectJsonReadCount}回)`
-    );
-
-    console.info(
-      `画像・音声などの展開: ${p.assetReadMs.toFixed(1)} ms (${p.assetReadCount}回)`
-    );
-
-    console.info(
-      `その他ファイル展開: ${p.otherEntryReadMs.toFixed(1)} ms (${p.otherEntryReadCount}回)`
-    );
-
-    console.info(
-      `JSON解析: ${p.jsonParseMs.toFixed(1)} ms (${p.jsonParseCount}回)`
-    );
-
-    console.info(
-      `Scaffolding全体: ${scaffoldingTime.toFixed(1)} ms`
-    );
-
     // 初回描画の機会をブラウザに与える
-    await new Promise(resolve => {
+    await new Promise((resolve) => {
       requestAnimationFrame(() => resolve());
     });
 
@@ -768,8 +618,14 @@ async function loadProject(buffer, label) {
     status.textContent = `読み込み完了: ${label}`;
 
     console.info('===== SB3読み込み計測 =====');
-    console.info(`Scaffolding読み込み: ${scaffoldingTime.toFixed(1)} ms`);
-    console.info(`合計時間: ${totalTime.toFixed(1)} ms`);
+
+    console.info(
+      `Scaffolding読み込み: ${scaffoldingTime.toFixed(1)} ms`
+    );
+
+    console.info(
+      `合計時間: ${totalTime.toFixed(1)} ms`
+    );
 
   } catch (error) {
     loaded = false;
@@ -778,22 +634,23 @@ async function loadProject(buffer, label) {
 
     console.error(error);
 
-    status.textContent = '読み込みエラー: ' + error.message;
+    status.textContent =
+      '読み込みエラー: ' + error.message;
 
     throw error;
+
   } finally {
     resetMeasurements();
     updateControls();
   }
 }
 
-
 // ========================================
-// ファイル読み込み（計測）
+// ファイル読み込み
 // ========================================
 
 async function handleFile(file) {
-  if (!file || !scaffolding || loading) return;
+  if (!file || loading) return;
 
   if (!file.name.toLowerCase().endsWith('.sb3')) {
     status.textContent = 'SB3ファイルを選択してください';
@@ -801,30 +658,39 @@ async function handleFile(file) {
   }
 
   setLoading(true);
+
   status.textContent = 'プロジェクトを読み込み中...';
 
   try {
+    // プレイヤーの準備完了を待つ
+    await playerReady;
+
     const fileStart = performance.now();
 
-    // ファイルをArrayBufferとして読み込む
     const buffer = await file.arrayBuffer();
 
     const fileTime = performance.now() - fileStart;
 
     console.info('===== ファイル読み込み計測 =====');
-    console.info(`ファイル読み込み: ${fileTime.toFixed(1)} ms`);
-    console.info(`ファイルサイズ: ${(buffer.byteLength / 1024 / 1024).toFixed(2)} MB`);
+
+    console.info(
+      `ファイル読み込み: ${fileTime.toFixed(1)} ms`
+    );
+
+    console.info(
+      `ファイルサイズ: ${(buffer.byteLength / 1024 / 1024).toFixed(2)} MB`
+    );
 
     await loadProject(buffer, file.name);
 
   } catch (error) {
     console.error(error);
+
   } finally {
     setLoading(false);
     fileInput.value = '';
   }
 }
-
 
 // ========================================
 // ドラッグ＆ドロップ
@@ -868,7 +734,6 @@ window.addEventListener('drop', (event) => {
   event.preventDefault();
 });
 
-
 // ========================================
 // 実行
 // ========================================
@@ -877,10 +742,8 @@ greenFlagButton.addEventListener('click', async () => {
   if (!loaded || !scaffolding || loading) return;
 
   try {
-    // プロジェクトを実行
     scaffolding.greenFlag();
 
-    // 待機中の場合だけ録画開始
     if (recordingState === 'armed') {
       await startRecording();
     }
@@ -889,12 +752,14 @@ greenFlagButton.addEventListener('click', async () => {
       recordingState === 'recording'
         ? 'プロジェクト実行中・録画中'
         : 'プロジェクト実行中';
+
   } catch (error) {
     console.error(error);
-    status.textContent = '実行エラー: ' + error.message;
+
+    status.textContent =
+      '実行エラー: ' + error.message;
   }
 });
-
 
 // ========================================
 // 停止
@@ -907,12 +772,14 @@ stopButton.addEventListener('click', () => {
     scaffolding.stopAll();
 
     status.textContent = 'プロジェクトを停止しました';
+
   } catch (error) {
     console.error(error);
-    status.textContent = '停止エラー: ' + error.message;
+
+    status.textContent =
+      '停止エラー: ' + error.message;
   }
 });
-
 
 // ========================================
 // ScratchプロジェクトID読み込み
@@ -921,52 +788,75 @@ stopButton.addEventListener('click', () => {
 async function loadProjectById() {
   const id = projectIdInput.value.trim();
 
+  // IDが空欄ならアップロード画面に戻る
+  if (id === '') {
+    if (loading) return;
+
+    showUploadScreen();
+    return;
+  }
+
   if (!/^\d+$/.test(id)) {
     status.textContent = '正しいプロジェクトIDを入力してください';
     return;
   }
 
-  if (!scaffolding || loading) return;
+  if (loading) return;
 
   setLoading(true);
 
   status.textContent = 'プロジェクト情報を取得中...';
 
   try {
+    await playerReady;
+
+    // TurboWarpからプロジェクト情報を取得
     const metadataResponse = await fetch(
       `https://trampoline.turbowarp.org/api/projects/${id}`
     );
 
     if (!metadataResponse.ok) {
-      throw new Error('プロジェクトが見つからないか、公開されていません');
+      throw new Error(
+        'プロジェクトが見つからないか、公開されていません'
+      );
     }
 
     const metadata = await metadataResponse.json();
 
     if (!metadata.project_token) {
-      throw new Error('プロジェクトトークンを取得できませんでした');
+      throw new Error(
+        'プロジェクトトークンを取得できませんでした'
+      );
     }
 
     status.textContent = 'Scratchプロジェクトをダウンロード中...';
 
+    // ScratchからSB3を取得
     const projectResponse = await fetch(
-      `https://projects.scratch.mit.edu/${id}?token=${encodeURIComponent(
-        metadata.project_token
-      )}`
+      `https://projects.scratch.mit.edu/${id}?token=${encodeURIComponent(metadata.project_token)}`
     );
 
     if (!projectResponse.ok) {
-      throw new Error('プロジェクトデータの取得に失敗しました');
+      throw new Error(
+        'プロジェクトデータの取得に失敗しました'
+      );
     }
 
     const projectData = await projectResponse.arrayBuffer();
 
     status.textContent = 'プロジェクトを読み込み中...';
 
-    await loadProject(projectData, `プロジェクトID: ${id}`);
+    await loadProject(
+      projectData,
+      `プロジェクトID: ${id}`
+    );
+
   } catch (error) {
     console.error(error);
-    status.textContent = '読み込みエラー: ' + error.message;
+
+    status.textContent =
+      '読み込みエラー: ' + error.message;
+
   } finally {
     setLoading(false);
   }
@@ -979,7 +869,6 @@ projectIdInput.addEventListener('keydown', (event) => {
     loadProjectById();
   }
 });
-
 
 // ========================================
 // 終了時の後片付け
@@ -995,9 +884,9 @@ window.addEventListener('beforeunload', () => {
   }
 });
 
-
 // ========================================
-// 起動
+// サイト起動
 // ========================================
 
-initialize();
+// サイトを開いた時点でScaffoldingを初期化する
+playerReady = initialize();
