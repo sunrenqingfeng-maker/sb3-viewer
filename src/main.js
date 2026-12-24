@@ -855,6 +855,24 @@ async function loadProjectById() {
 
 logFileSize(projectData, `Scratch ID: ${id}`);
 
+// データ形式の確認
+const header = new Uint8Array(projectData, 0, 4);
+
+const signature = Array.from(header)
+  .map(byte => byte.toString(16).padStart(2, '0'))
+  .join(' ');
+
+console.info('===== SB3データ形式確認 =====');
+console.info('Content-Type:', projectResponse.headers.get('content-type'));
+console.info('HTTP Status:', projectResponse.status);
+console.info('先頭4バイト:', signature);
+console.info(
+  'ZIP形式:',
+  signature.startsWith('50 4b 03 04') ||
+  signature.startsWith('50 4b 05 06') ||
+  signature.startsWith('50 4b 07 08')
+);
+
     status.textContent = 'プロジェクトを読み込み中...';
 
     await loadProject(
