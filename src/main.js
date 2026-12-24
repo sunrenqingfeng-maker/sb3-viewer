@@ -21,6 +21,219 @@ let scaffolding = null;
 let loaded = false;
 let loading = false;
 
+// ========================================
+// SB3内部処理の詳細計測
+// ========================================
+
+function installLoadProfiling() {
+  const JSZip = window.Scaffolding?.JSZip;
+
+  const profile = {
+    zipLoadMs: 0,
+    zipLoadCount: 0,
+
+    projectJsonReadMs: 0,
+    projectJsonReadCount: 0,
+
+    assetReadMs: 0,
+    assetReadCount: 0,
+
+    otherEntryReadMs: 0,
+    otherEntryReadCount: 0,
+
+    jsonParseMs: 0,
+    jsonParseCount: 0,
+  };
+
+  const restorers = [];
+
+  function recordEntryRead(name, elapsed) {
+    if (name === 'project.json') {
+      profile.projectJsonReadMs += elapsed;
+      profile.projectJsonReadCount++;
+    } else if (/\.(svg|png|jpg|jpeg|gif|bmp|wav|mp3|ogg|flac)$/i.test(name)) {
+      profile.assetReadMs += elapsed;
+      profile.assetReadCount++;
+    } else {
+      profile.otherEntryReadMs += elapsed;
+      profile.otherEntryReadCount++;
+    }
+  }
+
+  // JSZipが利用できるか確認
+  if (JSZip?.prototype) {
+    const prototype = JSZip.prototype;
+
+    // ZIPファイル全体の読み込み
+    const originalLoadAsync = prototype.loadAsync;
+
+    if (typeof originalLoadAsync === 'function') {
+      prototype.loadAsync = function (...args) {
+        const start = performance.now();
+
+        let result;
+
+        try {
+          result = originalLoadAsync.apply(this, args);
+        } catch (error) {
+          profile.zipLoadMs += performance.now() - start;
+          profile.zipLoadCount++;
+          throw error;
+        }
+
+        if (result && typeof result.then === 'function') {
+          return result.then(
+            (value) => {
+              profile.zipLoadMs += performance.now() - start;
+              profile.zipLoadCount++;
+              return value;
+            },
+            (error) => {
+              profile.zipLoadMs += performance.now() - start;
+              profile.zipLoadCount++;
+              throw error;
+            }
+          );
+        }
+
+        profile.zipLoadMs += performance.now() - start;
+        profile.zipLoadCount++;
+
+        return result;
+      };
+
+      restorers.push(() => {
+        prototype.loadAsync = originalLoadAsync;
+      });
+    }
+
+    // ZIP内のファイル取得
+    const originalFile = prototype.file;
+    const patchedEntries = new WeakSet();
+
+    if (typeof originalFile === 'function') {
+      prototype.file = function (...args) {
+        const entry = originalFile.apply(this, args);
+
+        function patchEntry(item) {
+          if (
+            !item ||
+            typeof item !== 'object' ||
+            typeof item.async !== 'function' ||
+            patchedEntries.has(item)
+          ) {
+            return item;
+          }
+
+          patchedEntries.add(item);
+
+          const originalAsync = item.async;
+
+          try {
+            item.async = function (...asyncArgs) {
+              const start = performance.now();
+
+              let result;
+
+              try {
+                result = originalAsync.apply(this, asyncArgs);
+              } catch (error) {
+                recordEntryRead(
+                  item.name || '',
+                  performance.now() - start
+                );
+                throw error;
+              }
+
+              if (result && typeof result.then === 'function') {
+                return result.then(
+                  (value) => {
+                    recordEntryRead(
+                      item.name || '',
+                      performance.now() - start
+                    );
+                    return value;
+                  },
+                  (error) => {
+                    recordEntryRead(
+                      item.name || '',
+                      performance.now() - start
+                    );
+                    throw error;
+                  }
+                );
+              }
+
+              recordEntryRead(
+                item.name || '',
+                performance.now() - start
+              );
+
+              return result;
+            };
+          } catch (error) {
+            console.warn('ZIP内ファイルの計測を設定できません:', error);
+          }
+
+          return item;
+        }
+
+        if (Array.isArray(entry)) {
+          entry.forEach(patchEntry);
+        } else {
+          patchEntry(entry);
+        }
+
+        return entry;
+      };
+
+      restorers.push(() => {
+        prototype.file = originalFile;
+      });
+    }
+  } else {
+    console.warn('Scaffolding.JSZipを取得できませんでした');
+  }
+
+  // JSON.parseの処理時間
+  const originalJSONParse = JSON.parse;
+
+  JSON.parse = function (...args) {
+    const start = performance.now();
+
+    try {
+      return originalJSONParse.apply(this, args);
+    } finally {
+      profile.jsonParseMs += performance.now() - start;
+      profile.jsonParseCount++;
+    }
+  };
+
+  restorers.push(() => {
+    JSON.parse = originalJSONParse;
+  });
+
+  let restored = false;
+
+  return {
+    profile,
+
+    restore() {
+      if (restored) return;
+
+      restored = true;
+
+      for (let i = restorers.length - 1; i >= 0; i--) {
+        try {
+          restorers[i]();
+        } catch (error) {
+          console.warn('計測処理の復元に失敗:', error);
+        }
+      }
+    },
+  };
+}
+
 
 // ========================================
 // 録画
@@ -497,12 +710,49 @@ async function loadProject(buffer, label) {
       scaffolding.stopAll();
     }
 
-    // Scaffoldingに読み込ませる
+    // 詳細計測を開始
+    const profiler = installLoadProfiling();
+
     const vmStart = performance.now();
 
-    await scaffolding.loadProject(buffer);
+    try {
+      // Scaffoldingに読み込ませる
+      await scaffolding.loadProject(buffer);
+    } finally {
+      // 計測用の変更を元に戻す
+      profiler.restore();
+    }
 
     const scaffoldingTime = performance.now() - vmStart;
+
+    const p = profiler.profile;
+
+    // 詳細計測結果
+    console.info('===== SB3詳細処理計測 =====');
+
+    console.info(
+      `ZIP読み込み: ${p.zipLoadMs.toFixed(1)} ms (${p.zipLoadCount}回)`
+    );
+
+    console.info(
+      `project.json展開: ${p.projectJsonReadMs.toFixed(1)} ms (${p.projectJsonReadCount}回)`
+    );
+
+    console.info(
+      `画像・音声などの展開: ${p.assetReadMs.toFixed(1)} ms (${p.assetReadCount}回)`
+    );
+
+    console.info(
+      `その他ファイル展開: ${p.otherEntryReadMs.toFixed(1)} ms (${p.otherEntryReadCount}回)`
+    );
+
+    console.info(
+      `JSON解析: ${p.jsonParseMs.toFixed(1)} ms (${p.jsonParseCount}回)`
+    );
+
+    console.info(
+      `Scaffolding全体: ${scaffoldingTime.toFixed(1)} ms`
+    );
 
     // 初回描画の機会をブラウザに与える
     await new Promise(resolve => {
