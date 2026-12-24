@@ -73,8 +73,9 @@ function setLoading(value) {
   updateControls();
 }
 
+
 // ========================================
-// パフォーマンス測定
+// パフォーマンス測定（軽量化）
 // ========================================
 
 const fpsHistory = [];
@@ -84,8 +85,20 @@ let frameCount = 0;
 let lastFpsTime = performance.now();
 let expectedTimerTime = performance.now() + 250;
 
+function resetMeasurements(now = performance.now()) {
+  frameCount = 0;
+  lastFpsTime = now;
+  expectedTimerTime = now + 250;
+
+  fpsHistory.length = 0;
+  delayHistory.length = 0;
+
+  averageFpsElement.textContent = '--';
+  averageDelayElement.textContent = '-- ms';
+}
+
 function measureFPS(now) {
-  if (document.hidden) {
+  if (!loaded || loading || document.hidden) {
     frameCount = 0;
     lastFpsTime = now;
     requestAnimationFrame(measureFPS);
@@ -94,27 +107,28 @@ function measureFPS(now) {
 
   frameCount++;
 
-  if (now - lastFpsTime >= 1000) {
-    const fps = (frameCount * 1000) / (now - lastFpsTime);
+  const elapsed = now - lastFpsTime;
 
-    fpsHistory.push({
-      time: now,
-      value: fps,
-    });
+  if (elapsed >= 1000) {
+    const fps = frameCount * 1000 / elapsed;
 
-    while (fpsHistory.length && now - fpsHistory[0].time > 10000) {
+    fpsHistory.push({ time: now, value: fps });
+
+    while (
+      fpsHistory.length &&
+      now - fpsHistory[0].time > 10000
+    ) {
       fpsHistory.shift();
     }
 
     let total = 0;
 
-    for (const item of fpsHistory) {
-      total += item.value;
+    for (let i = 0; i < fpsHistory.length; i++) {
+      total += fpsHistory[i].value;
     }
 
-    const average = fpsHistory.length ? total / fpsHistory.length : 0;
-
-    averageFpsElement.textContent = average.toFixed(1);
+    averageFpsElement.textContent =
+      (total / fpsHistory.length).toFixed(1);
 
     frameCount = 0;
     lastFpsTime = now;
@@ -126,13 +140,13 @@ function measureFPS(now) {
 requestAnimationFrame(measureFPS);
 
 // ========================================
-// 応答遅延測定
+// 応答遅延測定（軽量化）
 // ========================================
 
 function measureResponsiveness() {
   const now = performance.now();
 
-  if (!document.hidden) {
+  if (loaded && !loading && !document.hidden) {
     const delay = Math.max(0, now - expectedTimerTime);
 
     delayHistory.push({
@@ -140,19 +154,25 @@ function measureResponsiveness() {
       value: delay,
     });
 
-    while (delayHistory.length && now - delayHistory[0].time > 10000) {
+    while (
+      delayHistory.length &&
+      now - delayHistory[0].time > 10000
+    ) {
       delayHistory.shift();
     }
 
     let total = 0;
 
-    for (const item of delayHistory) {
-      total += item.value;
+    for (let i = 0; i < delayHistory.length; i++) {
+      total += delayHistory[i].value;
     }
 
-    const average = delayHistory.length ? total / delayHistory.length : 0;
+    const average = delayHistory.length
+      ? total / delayHistory.length
+      : 0;
 
-    averageDelayElement.textContent = `${average.toFixed(1)} ms`;
+    averageDelayElement.textContent =
+      `${average.toFixed(1)} ms`;
   }
 
   expectedTimerTime = now + 250;
@@ -168,17 +188,7 @@ measureResponsiveness();
 
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden) {
-    const now = performance.now();
-
-    frameCount = 0;
-    lastFpsTime = now;
-    expectedTimerTime = now + 250;
-
-    fpsHistory.length = 0;
-    delayHistory.length = 0;
-
-    averageFpsElement.textContent = '--';
-    averageDelayElement.textContent = '-- ms';
+    resetMeasurements();
   }
 });
 
@@ -445,8 +455,9 @@ async function initialize() {
   }
 }
 
+
 // ========================================
-// 共通プロジェクト読み込み
+// 共通プロジェクト読み込み（最適化）
 // ========================================
 
 async function loadProject(buffer, label) {
@@ -454,23 +465,47 @@ async function loadProject(buffer, label) {
     cancelRecordingWait();
   }
 
+  // 読み込み前の状態を保存
+  const hadProject = loaded;
+
   loaded = false;
   updateControls();
 
   showDropZone(true);
+  resetMeasurements();
+
+  const totalStart = performance.now();
 
   try {
-    if (scaffolding.vm && scaffolding.vm.runtime) {
+    // 既存プロジェクトがある場合だけ停止
+    if (hadProject) {
       scaffolding.stopAll();
     }
 
+    const vmStart = performance.now();
+
+    // Scaffoldingに直接読み込ませる
     await scaffolding.loadProject(buffer);
+
+    const vmTime = performance.now() - vmStart;
+
+    // 初回描画の機会をブラウザに与える
+    await new Promise(resolve => {
+      requestAnimationFrame(() => resolve());
+    });
+
+    const totalTime = performance.now() - totalStart;
 
     loaded = true;
 
     showDropZone(false);
 
     status.textContent = `読み込み完了: ${label}`;
+
+    console.info('===== SB3読み込み計測 =====');
+    console.info(`VM読み込み: ${vmTime.toFixed(1)} ms`);
+    console.info(`合計時間: ${totalTime.toFixed(1)} ms`);
+
   } catch (error) {
     loaded = false;
 
@@ -482,12 +517,15 @@ async function loadProject(buffer, label) {
 
     throw error;
   } finally {
+    resetMeasurements();
     updateControls();
   }
 }
 
+
+
 // ========================================
-// ファイル読み込み
+// ファイル読み込み（最適化・計測）
 // ========================================
 
 async function handleFile(file) {
@@ -499,13 +537,22 @@ async function handleFile(file) {
   }
 
   setLoading(true);
-
   status.textContent = 'プロジェクトを読み込み中...';
 
   try {
+    const fileStart = performance.now();
+
+    // ファイルをArrayBufferとして読み込む
     const buffer = await file.arrayBuffer();
 
+    const fileTime = performance.now() - fileStart;
+
+    console.info('===== ファイル読み込み計測 =====');
+    console.info(`ファイル読み込み: ${fileTime.toFixed(1)} ms`);
+    console.info(`ファイルサイズ: ${(buffer.byteLength / 1024 / 1024).toFixed(2)} MB`);
+
     await loadProject(buffer, file.name);
+
   } catch (error) {
     console.error(error);
   } finally {
@@ -514,9 +561,6 @@ async function handleFile(file) {
   }
 }
 
-fileInput.addEventListener('change', () => {
-  handleFile(fileInput.files[0]);
-});
 
 // ========================================
 // ドラッグ＆ドロップ
