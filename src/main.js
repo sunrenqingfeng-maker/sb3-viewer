@@ -877,13 +877,21 @@ console.info('ZIP形式:', isZip);
 
 logFileSize(projectData, `Scratch ID: ${id}`);
 
+let projectDataForLoad = projectData;
+
 if (!isZip) {
-  const text = new TextDecoder().decode(projectData);
+  console.info('JSON形式のScratchプロジェクトを検出しました');
 
-  console.error('SB3ではなく別形式のデータが返されています');
-  console.error('取得内容:', text.slice(0, 2000));
+  try {
+    projectDataForLoad = JSON.parse(
+      new TextDecoder().decode(projectData)
+    );
+  } catch (error) {
+    console.error('JSON解析に失敗:', error);
+    throw new Error('取得データをJSONとして解析できません');
+  }
 
-  throw new Error('取得したデータがSB3形式ではありません');
+  console.info('JSON解析成功');
 }
 
 status.textContent = 'プロジェクトを読み込み中...';
