@@ -555,6 +555,21 @@ scaffolding.vm.setInterpolation(false);
 }
 
 // ========================================
+// ファイルサイズ計測
+// ========================================
+
+function logFileSize(buffer, source) {
+  const bytes = buffer.byteLength;
+  const kb = bytes / 1024;
+  const mb = kb / 1024;
+
+  console.info(`===== ファイルサイズ詳細（${source}） =====`);
+  console.info(`バイト数: ${bytes.toLocaleString()} bytes`);
+  console.info(`KB: ${kb.toFixed(2)} KB`);
+  console.info(`MB: ${mb.toFixed(3)} MB`);
+}
+
+// ========================================
 // 共通プロジェクト読み込み
 // ========================================
 
@@ -784,11 +799,11 @@ async function loadProjectById() {
 
   // IDが空欄ならアップロード画面に戻る
   if (id === '') {
-  if (loading) return;
+    if (loading) return;
 
-  await showUploadScreen();
-  return;
-}
+    await showUploadScreen();
+    return;
+  }
 
   if (!/^\d+$/.test(id)) {
     status.textContent = '正しいプロジェクトIDを入力してください';
@@ -837,6 +852,8 @@ async function loadProjectById() {
     }
 
     const projectData = await projectResponse.arrayBuffer();
+
+logFileSize(projectData, `Scratch ID: ${id}`);
 
     status.textContent = 'プロジェクトを読み込み中...';
 
