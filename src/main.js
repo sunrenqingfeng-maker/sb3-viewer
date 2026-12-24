@@ -897,9 +897,9 @@ if (!isZip) {
 status.textContent = 'プロジェクトを読み込み中...';
 
     await loadProject(
-      projectData,
-      `プロジェクトID: ${id}`
-    );
+  projectDataForLoad,
+  `プロジェクトID: ${id}`
+);
 
   } catch (error) {
     console.error(error);
