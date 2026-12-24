@@ -503,10 +503,16 @@ async function initialize() {
     scaffolding.height = 360;
     scaffolding.resizeMode = 'preserve-ratio';
 
-    // プレイヤーを初期化
-    scaffolding.setup();
+   // プレイヤーを初期化
+scaffolding.setup();
 
-    scaffolding.vm.setInterpolation(true);
+// TurboWarpコンパイラを有効化
+scaffolding.vm.setRuntimeOptions({
+  enabled: true,
+});
+
+// 補間機能を無効化
+scaffolding.vm.setInterpolation(false);
 
     // Scratchアセットの保存先
     scaffolding.storage.addWebStore(
