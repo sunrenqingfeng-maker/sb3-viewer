@@ -1,3 +1,4 @@
+
 import './style.css';
 
 // ========================================
@@ -28,7 +29,6 @@ let scaffolding = null;
 let loaded = false;
 let loading = false;
 
-// Scaffoldingの初期化完了を待つためのPromise
 let playerReady = null;
 
 // ========================================
@@ -61,7 +61,6 @@ dropZone.innerHTML = `
   </div>
 `;
 
-// 描画画面を基準にアップロード画面を重ねる
 projectElement.style.position = 'relative';
 
 function showDropZone(show) {
@@ -78,11 +77,17 @@ async function showUploadScreen() {
   }
 
   if (recordingState === 'recording' && mediaRecorder) {
+    const recorder = mediaRecorder;
+
+    const stopped = new Promise((resolve) => {
+      recorder.addEventListener('stop', resolve, { once: true });
+    });
+
     stopRecording();
 
-    await new Promise((resolve) => {
-      mediaRecorder.addEventListener('stop', resolve, { once: true });
-    });
+    if (recorder.state !== 'inactive') {
+      await stopped;
+    }
   }
 
   loaded = false;
@@ -336,16 +341,12 @@ async function startRecording() {
       await audioContext.resume();
     }
 
-    // 映像ストリーム
     const videoStream = canvas.captureStream(30);
 
-    // 音声録画用の出力先
     audioDestination = audioContext.createMediaStreamDestination();
 
-    // Scratchの音声を録画先にも分岐
     audioEngine.inputNode.connect(audioDestination);
 
-    // 映像と音声をまとめる
     recordingStream = new MediaStream([
       ...videoStream.getVideoTracks(),
       ...audioDestination.stream.getAudioTracks(),
@@ -380,12 +381,10 @@ async function startRecording() {
 
       recordingUrl = URL.createObjectURL(recordingBlob);
 
-      // トラックを終了
       recordingStream?.getTracks().forEach((track) => {
         track.stop();
       });
 
-      // 音声の分岐を解除
       try {
         audioEngine.inputNode.disconnect(audioDestination);
       } catch (error) {
@@ -483,7 +482,6 @@ downloadButton.addEventListener('click', () => {
 
 // ========================================
 // Scaffolding初期化
-// サイト起動時に1回だけ実行
 // ========================================
 
 async function initialize() {
@@ -496,24 +494,24 @@ async function initialize() {
       );
     }
 
-    // Scaffoldingのインスタンスを作成
     scaffolding = new window.Scaffolding.Scaffolding();
 
     scaffolding.width = 480;
     scaffolding.height = 360;
     scaffolding.resizeMode = 'preserve-ratio';
 
-   // プレイヤーを初期化
-scaffolding.setup();
+    scaffolding.setup();
+
+    // VMをConsoleから調査できるようにする
     window.sb3VM = scaffolding.vm;
 
-// TurboWarpコンパイラを有効化
-scaffolding.vm.setRuntimeOptions({
-  enabled: true,
-});
+    // TurboWarpコンパイラを有効化
+    scaffolding.vm.setRuntimeOptions({
+      enabled: true,
+    });
 
-// 補間機能を無効化
-scaffolding.vm.setInterpolation(false);
+    // 補間機能を無効化
+    scaffolding.vm.setInterpolation(false);
 
     // Scratchアセットの保存先
     scaffolding.storage.addWebStore(
@@ -526,13 +524,10 @@ scaffolding.vm.setInterpolation(false);
         `https://assets.scratch.mit.edu/internalapi/asset/${asset.assetId}.${asset.dataFormat}/get/`
     );
 
-    // 描画画面を追加
     scaffolding.appendTo(projectElement);
 
-    // アップロード画面を描画画面の上に追加
     projectElement.appendChild(dropZone);
 
-    // 初期状態はアップロード画面
     showDropZone(true);
 
     loaded = false;
@@ -556,26 +551,114 @@ scaffolding.vm.setInterpolation(false);
 }
 
 // ========================================
-// ファイルサイズ計測
+// ファイルサイズ表示
 // ========================================
 
-function logFileSize(buffer, source) {
-  const bytes = buffer.byteLength;
-  const kb = bytes / 1024;
-  const mb = kb / 1024;
+function formatFileSize(bytes) {
+  if (bytes >= 1024 * 1024) {
+    return `${(bytes / 1024 / 1024).toFixed(3)} MB`;
+  }
 
-  console.info(`===== ファイルサイズ詳細（${source}） =====`);
-  console.info(`バイト数: ${bytes.toLocaleString()} bytes`);
-  console.info(`KB: ${kb.toFixed(2)} KB`);
-  console.info(`MB: ${mb.toFixed(3)} MB`);
+  if (bytes >= 1024) {
+    return `${(bytes / 1024).toFixed(2)} KB`;
+  }
+
+  return `${bytes.toLocaleString()} bytes`;
+}
+
+// ========================================
+// 読み込み結果レポート
+// ========================================
+
+function showLoadReport(label, details) {
+  const rows = [
+    {
+      項目: '読み込み結果',
+      内容: '成功',
+    },
+    {
+      項目: 'プロジェクト',
+      内容: label,
+    },
+    {
+      項目: '取得元',
+      内容: details.source || '不明',
+    },
+    {
+      項目: 'データ形式',
+      内容: details.format || '不明',
+    },
+    {
+      項目: 'ファイルサイズ',
+      内容: details.bytes != null
+        ? `${formatFileSize(details.bytes)} (${details.bytes.toLocaleString()} bytes)`
+        : '不明',
+    },
+  ];
+
+  if (details.httpStatus != null) {
+    rows.push({
+      項目: 'HTTPステータス',
+      内容: details.httpStatus,
+    });
+  }
+
+  if (details.contentType) {
+    rows.push({
+      項目: 'Content-Type',
+      内容: details.contentType,
+    });
+  }
+
+  if (details.signature) {
+    rows.push({
+      項目: '先頭4バイト',
+      内容: details.signature,
+    });
+  }
+
+  if (details.readTime != null) {
+    rows.push({
+      項目: 'ファイル読み込み',
+      内容: `${details.readTime.toFixed(1)} ms`,
+    });
+  }
+
+  if (details.downloadTime != null) {
+    rows.push({
+      項目: 'ダウンロード時間',
+      内容: `${details.downloadTime.toFixed(1)} ms`,
+    });
+  }
+
+  if (details.parseTime != null) {
+    rows.push({
+      項目: 'JSON解析時間',
+      内容: `${details.parseTime.toFixed(1)} ms`,
+    });
+  }
+
+  rows.push(
+    {
+      項目: 'Scaffolding読み込み',
+      内容: `${details.scaffoldingTime.toFixed(1)} ms`,
+    },
+    {
+      項目: '合計時間',
+      内容: `${details.totalTime.toFixed(1)} ms`,
+    }
+  );
+
+  console.groupCollapsed(`📊 読み込み結果：${label}`);
+  console.table(rows);
+  console.groupEnd();
 }
 
 // ========================================
 // 共通プロジェクト読み込み
 // ========================================
 
-async function loadProject(buffer, label) {
-  // Scaffoldingの初期化完了を待つ
+async function loadProject(buffer, label, details = {}) {
   await playerReady;
 
   if (!scaffolding) {
@@ -602,19 +685,16 @@ async function loadProject(buffer, label) {
   const totalStart = performance.now();
 
   try {
-    // 前のプロジェクトがあれば停止
     if (hadProject) {
       scaffolding.stopAll();
     }
 
-    // ScaffoldingにSB3を読み込ませる
     const vmStart = performance.now();
 
     await scaffolding.loadProject(buffer);
 
     const scaffoldingTime = performance.now() - vmStart;
 
-    // 初回描画の機会をブラウザに与える
     await new Promise((resolve) => {
       requestAnimationFrame(() => resolve());
     });
@@ -627,15 +707,12 @@ async function loadProject(buffer, label) {
 
     status.textContent = `読み込み完了: ${label}`;
 
-    console.info('===== SB3読み込み計測 =====');
-
-    console.info(
-      `Scaffolding読み込み: ${scaffoldingTime.toFixed(1)} ms`
-    );
-
-    console.info(
-      `合計時間: ${totalTime.toFixed(1)} ms`
-    );
+    // すべての計測結果を一度に表示
+    showLoadReport(label, {
+      ...details,
+      scaffoldingTime,
+      totalTime,
+    });
 
   } catch (error) {
     loaded = false;
@@ -672,7 +749,6 @@ async function handleFile(file) {
   status.textContent = 'プロジェクトを読み込み中...';
 
   try {
-    // プレイヤーの準備完了を待つ
     await playerReady;
 
     const fileStart = performance.now();
@@ -681,17 +757,12 @@ async function handleFile(file) {
 
     const fileTime = performance.now() - fileStart;
 
-    console.info('===== ファイル読み込み計測 =====');
-
-    console.info(
-      `ファイル読み込み: ${fileTime.toFixed(1)} ms`
-    );
-
-    console.info(
-      `ファイルサイズ: ${(buffer.byteLength / 1024 / 1024).toFixed(2)} MB`
-    );
-
-    await loadProject(buffer, file.name);
+    await loadProject(buffer, file.name, {
+      source: 'ファイルアップロード',
+      format: 'SB3 (ZIP)',
+      bytes: buffer.byteLength,
+      readTime: fileTime,
+    });
 
   } catch (error) {
     console.error(error);
@@ -798,7 +869,6 @@ stopButton.addEventListener('click', () => {
 async function loadProjectById() {
   const id = projectIdInput.value.trim();
 
-  // IDが空欄ならアップロード画面に戻る
   if (id === '') {
     if (loading) return;
 
@@ -841,7 +911,9 @@ async function loadProjectById() {
 
     status.textContent = 'Scratchプロジェクトをダウンロード中...';
 
-    // ScratchからSB3を取得
+    // Scratchからプロジェクトを取得
+    const downloadStart = performance.now();
+
     const projectResponse = await fetch(
       `https://projects.scratch.mit.edu/${id}?token=${encodeURIComponent(metadata.project_token)}`
     );
@@ -854,52 +926,61 @@ async function loadProjectById() {
 
     const projectData = await projectResponse.arrayBuffer();
 
-// ========================================
-// SB3データ形式・サイズ確認
-// ========================================
+    const downloadTime = performance.now() - downloadStart;
 
-const header = new Uint8Array(projectData, 0, 4);
+    // ========================================
+    // データ形式の判定
+    // ========================================
 
-const signature = Array.from(header)
-  .map(byte => byte.toString(16).padStart(2, '0'))
-  .join(' ');
+    const header = new Uint8Array(projectData.slice(0, 4));
 
-const isZip =
-  signature.startsWith('50 4b 03 04') ||
-  signature.startsWith('50 4b 05 06') ||
-  signature.startsWith('50 4b 07 08');
+    const signature = Array.from(header)
+      .map(byte => byte.toString(16).padStart(2, '0'))
+      .join(' ');
 
-console.info('===== Scratch取得データ確認 =====');
-console.info('HTTP Status:', projectResponse.status);
-console.info('Content-Type:', projectResponse.headers.get('content-type'));
-console.info('先頭4バイト:', signature);
-console.info('ZIP形式:', isZip);
+    const isZip =
+      signature.startsWith('50 4b 03 04') ||
+      signature.startsWith('50 4b 05 06') ||
+      signature.startsWith('50 4b 07 08');
 
-logFileSize(projectData, `Scratch ID: ${id}`);
+    let projectDataForLoad = projectData;
+    let format = 'SB3 (ZIP)';
+    let parseTime = null;
 
-let projectDataForLoad = projectData;
+    if (!isZip) {
+      format = 'JSON';
 
-if (!isZip) {
-  console.info('JSON形式のScratchプロジェクトを検出しました');
+      const parseStart = performance.now();
 
-  try {
-    projectDataForLoad = JSON.parse(
-      new TextDecoder().decode(projectData)
-    );
-  } catch (error) {
-    console.error('JSON解析に失敗:', error);
-    throw new Error('取得データをJSONとして解析できません');
-  }
+      try {
+        projectDataForLoad = JSON.parse(
+          new TextDecoder().decode(projectData)
+        );
+      } catch (error) {
+        throw new Error(
+          '取得データをJSONとして解析できません: ' + error.message
+        );
+      }
 
-  console.info('JSON解析成功');
-}
+      parseTime = performance.now() - parseStart;
+    }
 
-status.textContent = 'プロジェクトを読み込み中...';
+    status.textContent = 'プロジェクトを読み込み中...';
 
     await loadProject(
-  projectDataForLoad,
-  `プロジェクトID: ${id}`
-);
+      projectDataForLoad,
+      `プロジェクトID: ${id}`,
+      {
+        source: 'Scratch ID',
+        format,
+        bytes: projectData.byteLength,
+        httpStatus: projectResponse.status,
+        contentType: projectResponse.headers.get('content-type'),
+        signature,
+        downloadTime,
+        parseTime,
+      }
+    );
 
   } catch (error) {
     console.error(error);
@@ -938,5 +1019,4 @@ window.addEventListener('beforeunload', () => {
 // サイト起動
 // ========================================
 
-// サイトを開いた時点でScaffoldingを初期化する
 playerReady = initialize();
