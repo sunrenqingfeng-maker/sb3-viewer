@@ -853,46 +853,39 @@ async function loadProjectById() {
 
     const projectData = await projectResponse.arrayBuffer();
 
+// ========================================
+// SB3データ形式・サイズ確認
+// ========================================
+
 const header = new Uint8Array(projectData, 0, 4);
 
 const signature = Array.from(header)
   .map(byte => byte.toString(16).padStart(2, '0'))
   .join(' ');
 
+const isZip =
+  signature.startsWith('50 4b 03 04') ||
+  signature.startsWith('50 4b 05 06') ||
+  signature.startsWith('50 4b 07 08');
+
 console.info('===== Scratch取得データ確認 =====');
-console.info('サイズ:', projectData.byteLength, 'bytes');
+console.info('HTTP Status:', projectResponse.status);
+console.info('Content-Type:', projectResponse.headers.get('content-type'));
 console.info('先頭4バイト:', signature);
-
-if (signature.startsWith('7b 22')) {
-  const text = new TextDecoder().decode(projectData);
-
-  console.error('SB3ではなくJSONが返されています');
-  console.error('取得内容:', text.slice(0, 2000));
-
-  throw new Error('ScratchからSB3ではなくJSONが返されました');
-}
+console.info('ZIP形式:', isZip);
 
 logFileSize(projectData, `Scratch ID: ${id}`);
 
-// データ形式の確認
-const header = new Uint8Array(projectData, 0, 4);
+if (!isZip) {
+  const text = new TextDecoder().decode(projectData);
 
-const signature = Array.from(header)
-  .map(byte => byte.toString(16).padStart(2, '0'))
-  .join(' ');
+  console.error('SB3ではなく別形式のデータが返されています');
+  console.error('取得内容:', text.slice(0, 2000));
 
-console.info('===== SB3データ形式確認 =====');
-console.info('Content-Type:', projectResponse.headers.get('content-type'));
-console.info('HTTP Status:', projectResponse.status);
-console.info('先頭4バイト:', signature);
-console.info(
-  'ZIP形式:',
-  signature.startsWith('50 4b 03 04') ||
-  signature.startsWith('50 4b 05 06') ||
-  signature.startsWith('50 4b 07 08')
-);
+  throw new Error('取得したデータがSB3形式ではありません');
+}
 
-    status.textContent = 'プロジェクトを読み込み中...';
+status.textContent = 'プロジェクトを読み込み中...';
 
     await loadProject(
       projectData,
