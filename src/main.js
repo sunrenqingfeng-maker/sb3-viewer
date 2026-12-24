@@ -634,8 +634,8 @@ console.info(
     status.textContent = `読み込み完了: ${label}`;
 
     console.info('===== SB3読み込み計測 =====');
-    console.info(`VM読み込み: ${vmTime.toFixed(1)} ms`);
-    console.info(`合計時間: ${totalTime.toFixed(1)} ms`);
+console.info(`Scaffolding読み込み: ${scaffoldingTime.toFixed(1)} ms`);
+console.info(`合計時間: ${totalTime.toFixed(1)} ms`);
 
   } catch (error) {
     loaded = false;
