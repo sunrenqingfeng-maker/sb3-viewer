@@ -68,26 +68,26 @@ function showDropZone(show) {
   dropZone.style.display = show ? 'flex' : 'none';
 }
 
-function showUploadScreen() {
-  // 実行中のプロジェクトを停止
+async function showUploadScreen() {
   if (scaffolding) {
     scaffolding.stopAll();
   }
 
-  // 録画待機を解除
   if (recordingState === 'armed') {
     cancelRecordingWait();
   }
 
-  // 録画中なら停止
-  if (recordingState === 'recording') {
+  if (recordingState === 'recording' && mediaRecorder) {
     stopRecording();
+
+    await new Promise((resolve) => {
+      mediaRecorder.addEventListener('stop', resolve, { once: true });
+    });
   }
 
   loaded = false;
 
   resetMeasurements();
-
   showDropZone(true);
   updateControls();
 
@@ -778,11 +778,11 @@ async function loadProjectById() {
 
   // IDが空欄ならアップロード画面に戻る
   if (id === '') {
-    if (loading) return;
+  if (loading) return;
 
-    showUploadScreen();
-    return;
-  }
+  await showUploadScreen();
+  return;
+}
 
   if (!/^\d+$/.test(id)) {
     status.textContent = '正しいプロジェクトIDを入力してください';
