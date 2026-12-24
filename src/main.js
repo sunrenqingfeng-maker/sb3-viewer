@@ -64,18 +64,6 @@ dropZone.innerHTML = `
 // 描画画面を基準にアップロード画面を重ねる
 projectElement.style.position = 'relative';
 
-Object.assign(dropZone.style, {
-  position: 'absolute',
-  inset: '0',
-  zIndex: '10',
-  display: 'none',
-  alignItems: 'center',
-  justifyContent: 'center',
-  flexDirection: 'column',
-  width: '100%',
-  height: '100%',
-});
-
 function showDropZone(show) {
   dropZone.style.display = show ? 'flex' : 'none';
 }
