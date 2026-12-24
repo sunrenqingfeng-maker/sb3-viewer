@@ -1,3 +1,4 @@
+
 import './style.css';
 
 const projectElement = document.getElementById('project');
@@ -22,64 +23,9 @@ let loading = false;
 
 
 // ========================================
-// Scratch VM内部処理の計測
+// 録画
 // ========================================
 
-const loadProfile = {
-  vmLoadMs: 0,
-  installTargetsMs: 0,
-  projectLoadedMs: 0,
-};
-
-function installLoadProfiling() {
-  const vm = scaffolding.vm;
-  const runtime = vm.runtime;
-
-  // VM全体の読み込み
-  const originalLoadProject = vm.loadProject;
-
-  vm.loadProject = async function (...args) {
-    const start = performance.now();
-
-    try {
-      return await originalLoadProject.apply(this, args);
-    } finally {
-      loadProfile.vmLoadMs = performance.now() - start;
-    }
-  };
-
-  // スプライト・ブロックの登録
-  const originalInstallTargets = vm.installTargets;
-
-  vm.installTargets = async function (...args) {
-    const start = performance.now();
-
-    try {
-      return await originalInstallTargets.apply(this, args);
-    } finally {
-      loadProfile.installTargetsMs =
-        performance.now() - start;
-    }
-  };
-
-  // プロジェクト読み込み完了処理
-  const originalHandleProjectLoaded =
-    runtime.handleProjectLoaded;
-
-  runtime.handleProjectLoaded = async function (...args) {
-    const start = performance.now();
-
-    try {
-      return await originalHandleProjectLoaded.apply(this, args);
-    } finally {
-      loadProfile.projectLoadedMs =
-        performance.now() - start;
-    }
-  };
-}
-
-
-// 録画
 let mediaRecorder = null;
 let recordingChunks = [];
 let recordingBlob = null;
@@ -90,6 +36,7 @@ let recordingState = 'idle';
 
 let recordingStream = null;
 let audioDestination = null;
+
 
 // ========================================
 // SB3読み込みエリア
@@ -112,6 +59,7 @@ projectElement.appendChild(dropZone);
 function showDropZone(show) {
   dropZone.style.display = show ? 'flex' : 'none';
 }
+
 
 // ========================================
 // 操作ボタン
@@ -198,6 +146,7 @@ function measureFPS(now) {
 
 requestAnimationFrame(measureFPS);
 
+
 // ========================================
 // 応答遅延測定（軽量化）
 // ========================================
@@ -241,6 +190,7 @@ function measureResponsiveness() {
 
 measureResponsiveness();
 
+
 // ========================================
 // タブ切り替え時の測定補正
 // ========================================
@@ -250,6 +200,7 @@ document.addEventListener('visibilitychange', () => {
     resetMeasurements();
   }
 });
+
 
 // ========================================
 // 録画状態・ダウンロード
@@ -302,6 +253,7 @@ function cancelRecordingWait() {
 
   status.textContent = '録画待機をキャンセルしました';
 }
+
 
 // ========================================
 // 録画開始
@@ -427,6 +379,7 @@ async function startRecording() {
   }
 }
 
+
 // ========================================
 // 録画停止
 // ========================================
@@ -438,6 +391,7 @@ function stopRecording() {
     mediaRecorder.stop();
   }
 }
+
 
 // ========================================
 // 録画ボタン
@@ -455,6 +409,7 @@ recordButton.addEventListener('click', () => {
   }
 });
 
+
 // ========================================
 // 録画ダウンロード
 // ========================================
@@ -471,6 +426,7 @@ downloadButton.addEventListener('click', () => {
   link.click();
   link.remove();
 });
+
 
 // ========================================
 // Scaffolding初期化
@@ -490,10 +446,7 @@ async function initialize() {
 
     scaffolding.setup();
 
-// VM内部処理の計測を有効化
-installLoadProfiling();
-
-scaffolding.vm.setInterpolation(true);
+    scaffolding.vm.setInterpolation(true);
 
     scaffolding.storage.addWebStore(
       [
@@ -519,7 +472,7 @@ scaffolding.vm.setInterpolation(true);
 
 
 // ========================================
-// 共通プロジェクト読み込み（最適化）
+// 共通プロジェクト読み込み
 // ========================================
 
 async function loadProject(buffer, label) {
@@ -544,81 +497,12 @@ async function loadProject(buffer, label) {
       scaffolding.stopAll();
     }
 
-    
-// 計測値をリセット
-loadProfile.vmLoadMs = 0;
-loadProfile.installTargetsMs = 0;
-loadProfile.projectLoadedMs = 0;
+    // Scaffoldingに読み込ませる
+    const vmStart = performance.now();
 
-// VM内部のデシリアライズ計測をリセット
-performance.clearMeasures('scratch-vm-deserialize');
-performance.clearMarks('scratch-vm-deserialize-start');
-performance.clearMarks('scratch-vm-deserialize-end');
+    await scaffolding.loadProject(buffer);
 
-const vmStart = performance.now();
-
-// Scaffoldingに読み込ませる
-await scaffolding.loadProject(buffer);
-
-const scaffoldingTime = performance.now() - vmStart;
-
-// Scratch VM内部のデシリアライズ時間
-const deserializeEntries =
-  performance.getEntriesByName('scratch-vm-deserialize');
-
-const deserializeTime = deserializeEntries.length
-  ? deserializeEntries[deserializeEntries.length - 1].duration
-  : null;
-
-// 検証・解析などの残り時間を概算
-const otherTime = deserializeTime === null
-  ? null
-  : Math.max(
-      0,
-      loadProfile.vmLoadMs -
-        deserializeTime -
-        loadProfile.installTargetsMs -
-        loadProfile.projectLoadedMs
-    );
-
-console.info('===== SB3内部処理計測 =====');
-
-console.info(
-  `VM全体: ${loadProfile.vmLoadMs.toFixed(1)} ms`
-);
-
-console.info(
-  `ZIP・JSON復元など: ${
-    deserializeTime === null
-      ? '計測できません'
-      : deserializeTime.toFixed(1) + ' ms'
-  }`
-);
-
-console.info(
-  `スプライト・ブロック登録: ${
-    loadProfile.installTargetsMs.toFixed(1)
-  } ms`
-);
-
-console.info(
-  `プロジェクト完了処理: ${
-    loadProfile.projectLoadedMs.toFixed(1)
-  } ms`
-);
-
-console.info(
-  `検証・解析など（概算）: ${
-    otherTime === null
-      ? '計測できません'
-      : otherTime.toFixed(1) + ' ms'
-  }`
-);
-
-console.info(
-  `Scaffolding全体: ${scaffoldingTime.toFixed(1)} ms`
-);
-
+    const scaffoldingTime = performance.now() - vmStart;
 
     // 初回描画の機会をブラウザに与える
     await new Promise(resolve => {
@@ -634,8 +518,8 @@ console.info(
     status.textContent = `読み込み完了: ${label}`;
 
     console.info('===== SB3読み込み計測 =====');
-console.info(`Scaffolding読み込み: ${scaffoldingTime.toFixed(1)} ms`);
-console.info(`合計時間: ${totalTime.toFixed(1)} ms`);
+    console.info(`Scaffolding読み込み: ${scaffoldingTime.toFixed(1)} ms`);
+    console.info(`合計時間: ${totalTime.toFixed(1)} ms`);
 
   } catch (error) {
     loaded = false;
@@ -654,9 +538,8 @@ console.info(`合計時間: ${totalTime.toFixed(1)} ms`);
 }
 
 
-
 // ========================================
-// ファイル読み込み（最適化・計測）
+// ファイル読み込み（計測）
 // ========================================
 
 async function handleFile(file) {
@@ -735,6 +618,7 @@ window.addEventListener('drop', (event) => {
   event.preventDefault();
 });
 
+
 // ========================================
 // 実行
 // ========================================
@@ -761,6 +645,7 @@ greenFlagButton.addEventListener('click', async () => {
   }
 });
 
+
 // ========================================
 // 停止
 // ========================================
@@ -777,6 +662,7 @@ stopButton.addEventListener('click', () => {
     status.textContent = '停止エラー: ' + error.message;
   }
 });
+
 
 // ========================================
 // ScratchプロジェクトID読み込み
@@ -844,6 +730,7 @@ projectIdInput.addEventListener('keydown', (event) => {
   }
 });
 
+
 // ========================================
 // 終了時の後片付け
 // ========================================
@@ -857,6 +744,7 @@ window.addEventListener('beforeunload', () => {
     URL.revokeObjectURL(recordingUrl);
   }
 });
+
 
 // ========================================
 // 起動
