@@ -1,0 +1,385 @@
+* {
+  box-sizing: border-box;
+}
+
+:root {
+  color-scheme: light;
+  font-family: Arial, 'Noto Sans JP', sans-serif;
+  background: #f3f6fb;
+  color: #575e75;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  padding: 18px 16px;
+  background: #f3f6fb;
+}
+
+button,
+input {
+  font: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+#app {
+  width: 100%;
+  max-width: 1000px;
+  margin: 0 auto;
+}
+
+/* ヘッダー */
+
+header {
+  text-align: center;
+  margin-bottom: 18px;
+}
+
+header h1 {
+  margin: 0;
+  color: #4c97ff;
+  font-size: 27px;
+  font-weight: 800;
+  letter-spacing: 1px;
+}
+
+/* ID入力 */
+
+.id-bar {
+  display: flex;
+  gap: 9px;
+  margin-bottom: 12px;
+  padding: 10px;
+  background: #ffffff;
+  border: 1px solid #e1e5ed;
+  border-radius: 13px;
+  box-shadow: 0 2px 5px #00000008;
+}
+
+#project-id {
+  flex: 1;
+  min-width: 0;
+  padding: 12px 15px;
+  color: #575e75;
+  background: #f5f7fb;
+  border: 2px solid #e1e5ed;
+  border-radius: 9px;
+  outline: none;
+  font-size: 14px;
+  transition: border-color 0.15s;
+}
+
+#project-id:focus {
+  border-color: #4c97ff;
+}
+
+#load-by-id {
+  min-width: 85px;
+  padding: 11px 20px;
+  color: #ffffff;
+  background: #4c97ff;
+  border: none;
+  border-radius: 9px;
+  font-weight: bold;
+  box-shadow: 0 3px 0 #3373c4;
+  transition: filter 0.15s, transform 0.15s;
+}
+
+#load-by-id:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+
+#load-by-id:active:not(:disabled) {
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 #3373c4;
+}
+
+/* 操作バー */
+
+.toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+  padding: 10px;
+  background: #ffffff;
+  border: 1px solid #e1e5ed;
+  border-radius: 13px;
+  box-shadow: 0 2px 5px #00000008;
+}
+
+.play-controls {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.play-controls button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 43px;
+  height: 43px;
+  border: none;
+  border-radius: 50%;
+  color: #ffffff;
+  font-size: 21px;
+  font-weight: bold;
+  box-shadow: 0 3px 0 #00000022;
+  transition: filter 0.15s, transform 0.15s;
+}
+
+.play-controls button:hover:not(:disabled) {
+  filter: brightness(1.1);
+  transform: translateY(-1px);
+}
+
+.play-controls button:active:not(:disabled) {
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 #00000022;
+}
+
+#green-flag {
+  background: #4cbf56;
+}
+
+#stop {
+  background: #ff5c5c;
+}
+
+#record {
+  background: #e64b4b;
+}
+
+#record.recording {
+  background: #b83232;
+  animation: recording-pulse 1.2s infinite;
+}
+
+@keyframes recording-pulse {
+  0%,
+  100% {
+    filter: brightness(1);
+  }
+
+  50% {
+    filter: brightness(0.75);
+  }
+}
+
+/* 平均FPS・応答遅延 */
+
+.performance {
+  display: flex;
+  gap: 8px;
+}
+
+.performance-item {
+  min-width: 105px;
+  padding: 7px 11px;
+  background: #f4f7fc;
+  border: 1px solid #e3e9f2;
+  border-radius: 9px;
+  text-align: center;
+}
+
+.performance-item span {
+  display: block;
+  margin-bottom: 3px;
+  color: #8790a5;
+  font-size: 11px;
+  font-weight: bold;
+}
+
+.performance-item strong {
+  display: block;
+  color: #575e75;
+  font-family: monospace;
+  font-size: 16px;
+}
+
+/* ステージ */
+
+#player-area {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+#project {
+  width: min(100%, 560px, calc((100vh - 250px) * 4 / 3));
+  aspect-ratio: 4 / 3;
+  margin: 0 auto;
+  position: relative;
+  overflow: hidden;
+  background: #ffffff;
+  border: 3px solid #ffffff;
+  border-radius: 10px;
+  box-shadow: 0 3px 12px #26344920;
+}
+
+#project canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+/* SB3読み込みエリア */
+
+#drop-zone {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 20px;
+  color: #575e75;
+  background: #f5f7fb;
+  border: 3px dashed #b7c8df;
+  border-radius: 8px;
+  text-align: center;
+  cursor: pointer;
+  transition: background 0.2s, border-color 0.2s;
+}
+
+#drop-zone:hover,
+#drop-zone.drag-over {
+  background: #eaf3ff;
+  border-color: #4c97ff;
+}
+
+#drop-zone .upload-icon {
+  font-size: 45px;
+}
+
+#drop-zone .upload-title {
+  color: #4c97ff;
+  font-size: 19px;
+  font-weight: bold;
+}
+
+#drop-zone .upload-description {
+  color: #8790a5;
+  font-size: 13px;
+}
+
+/* 録画ダウンロード */
+
+#download-recording {
+  width: min(100%, 560px);
+  min-height: 48px;
+  margin-top: 12px;
+  padding: 12px 20px;
+  color: #ffffff;
+  background: #4c97ff;
+  border: none;
+  border-radius: 10px;
+  font-size: 15px;
+  font-weight: bold;
+  box-shadow: 0 3px 0 #3373c4;
+  transition: filter 0.15s, transform 0.15s;
+}
+
+#download-recording:hover {
+  filter: brightness(1.08);
+}
+
+#download-recording:active {
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 #3373c4;
+}
+
+#download-recording span {
+  margin-right: 7px;
+  font-size: 18px;
+}
+
+#download-recording[hidden] {
+  display: none;
+}
+
+/* ステータス */
+
+#status {
+  min-height: 22px;
+  margin: 12px 0 0;
+  color: #8790a5;
+  font-size: 13px;
+  text-align: center;
+}
+
+/* スマートフォン */
+
+@media (max-width: 600px) {
+  body {
+    padding: 12px 9px;
+  }
+
+  header {
+    margin-bottom: 13px;
+  }
+
+  header h1 {
+    font-size: 23px;
+  }
+
+  .toolbar {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .play-controls {
+    justify-content: center;
+  }
+
+  .play-controls button {
+    width: 46px;
+    height: 46px;
+  }
+
+  .performance {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .performance-item {
+    min-width: 0;
+  }
+
+  #load-by-id {
+    min-width: 70px;
+    padding-inline: 14px;
+  }
+
+  #project {
+    width: min(100%, 560px, calc((100vh - 290px) * 4 / 3));
+  }
+
+  #download-recording {
+    width: 100%;
+  }
+}
+
+#record.armed {
+  background: #e5a52e;
+  animation: recording-pulse 1.5s infinite;
+}
+
+#record.recording {
+  background: #b83232;
+  animation: recording-pulse 1.2s infinite;
+}

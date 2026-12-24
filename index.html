@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#4c97ff" />
+    <title>SB3 Viewer</title>
+  </head>
+
+  <body>
+    <div id="app">
+      <header>
+        <h1>SB3 Viewer</h1>
+      </header>
+
+      <main>
+        <section class="id-bar">
+          <input
+            type="text"
+            id="project-id"
+            placeholder="ScratchプロジェクトIDを入力"
+            inputmode="numeric"
+            autocomplete="off"
+          />
+          <button id="load-by-id">決定</button>
+        </section>
+
+        <section class="toolbar">
+          <div class="play-controls">
+            <button id="green-flag" title="実行" disabled>⚑</button>
+            <button id="stop" title="停止" disabled>■</button>
+            <button id="record" title="録画開始" disabled>●</button>
+          </div>
+
+          <div class="performance">
+            <div class="performance-item">
+              <span>平均FPS</span>
+              <strong id="average-fps">--</strong>
+            </div>
+
+            <div class="performance-item">
+              <span>平均応答遅延</span>
+              <strong id="average-delay">-- ms</strong>
+            </div>
+          </div>
+        </section>
+
+        <section id="player-area">
+          <div id="project"></div>
+
+          <button id="download-recording" hidden>
+            <span>⬇</span>
+            録画をダウンロード
+          </button>
+        </section>
+
+        <input type="file" id="file" accept=".sb3" hidden />
+
+        <p id="status">プレイヤーを初期化しています...</p>
+      </main>
+    </div>
+
+    <script src="https://cdn.jsdelivr.net/npm/@turbowarp/scaffolding@0.4.0/dist/scaffolding-min.js"></script>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
